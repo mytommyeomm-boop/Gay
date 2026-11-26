@@ -1,0 +1,675 @@
+--[[
+    ═══════════════════════════════════════════════════════════
+    FPS BOOST + CLAY MATERIAL + CLAY LOOK + FPS HUD
+    + HOT-RELOAD SYSTEM
+    ───────────────────────────────────────────────────────────
+    Version: 1.2  (เพิ่มระบบภาพดินน้ำมัน)
+    วางที่: StarterPlayer > StarterPlayerScripts (LocalScript)
+    ชื่อ:   FPS_Clay_HUD
+    ═══════════════════════════════════════════════════════════
+]]
+
+-- ═══════════════════════════════════════════════════════════
+-- 🔖 VERSION
+-- ═══════════════════════════════════════════════════════════
+local SCRIPT_NAME    = "FPS_Clay_HUD"
+local SCRIPT_VERSION = 1.2
+
+-- ═══════════════════════════════════════════════════════════
+-- 📦 SERVICES
+-- ═══════════════════════════════════════════════════════════
+local Players      = game:GetService("Players")
+local RunService   = game:GetService("RunService")
+local Lighting     = game:GetService("Lighting")
+local Workspace    = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local Stats        = game:GetService("Stats")
+
+local player    = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- ═══════════════════════════════════════════════════════════
+-- 🔄 HOT-RELOAD CORE
+-- ═══════════════════════════════════════════════════════════
+script:SetAttribute("Version", SCRIPT_VERSION)
+
+_G.__FPS_CLAY_HUD = _G.__FPS_CLAY_HUD or {}
+local State = _G.__FPS_CLAY_HUD
+
+if State.Version and State.Version >= SCRIPT_VERSION then
+    warn(("[%s] Duplicate/older (cur=%s, this=%s). Destroying self.")
+        :format(SCRIPT_NAME, tostring(State.Version), tostring(SCRIPT_VERSION)))
+    script:Destroy()
+    return
+end
+
+if State.Cleanup then
+    pcall(State.Cleanup)
+    print(("[%s] Cleaned up old instance (v%s).")
+        :format(SCRIPT_NAME, tostring(State.Version or "?")))
+end
+
+local _conns = {}
+local function track(c)
+    table.insert(_conns, c)
+    return c
+end
+
+-- 🧹 Cleanup (idempotent)
+local function cleanup()
+    for _, c in ipairs(_conns) do
+        pcall(function() c:Disconnect() end)
+    end
+    _conns = {}
+
+    local pg = player:FindFirstChild("PlayerGui")
+    if pg then
+        local g = pg:FindFirstChild("FPS_HUD")
+        if g then g:Destroy() end
+    end
+
+    -- ลบ PostFX ที่เราสร้าง (Blur + Clay)
+    for _, v in ipairs(Lighting:GetChildren()) do
+        if v.Name == "FPS_HUD_Blur"
+        or string.sub(v.Name, 1, 13) == "FPS_HUD_Clay_" then
+            v:Destroy()
+        end
+    end
+
+    if State.Version == SCRIPT_VERSION then
+        State.Version = nil
+    end
+end
+
+State.Cleanup = cleanup
+State.Version = SCRIPT_VERSION
+State.Reload  = function()
+    if State.Cleanup then pcall(State.Cleanup) end
+    State.Version = nil
+    script:Destroy()
+end
+
+track(script.Destroying:Connect(function()
+    if State.Version == SCRIPT_VERSION then
+        cleanup()
+    end
+end))
+
+-- ═══════════════════════════════════════════════════════════
+-- ⚙️ CONFIG
+-- ═══════════════════════════════════════════════════════════
+local CONFIG = {
+    -- 🎨 Clay Material
+    CLAY_MATERIAL       = Enum.Material.SmoothPlastic,
+    BOOST_LIGHTING      = true,
+    REMOVE_POSTFX       = true,
+    REMOVE_DECALS       = false,
+    REMOVE_PARTICLES    = true,
+    REMOVE_LIGHTS       = false,
+    DISABLE_SHADOWS     = true,
+    HIDE_BILLBOARDS     = false,
+    OPTIMIZE_CHARACTERS = true,
+    REMOVE_ACCESSORIES  = false,
+    OPTIMIZE_TERRAIN    = true,
+    SKIP_FOLDERS        = { "Effects", "temp", "Marbles", "MarbleFx", "leaderboard" },
+
+    -- 🎭 CLAY LOOK (ภาพดินน้ำมัน)
+    CLAY_LOOK_ENABLED = true,
+    CLAY_LOOK = {
+        -- ColorCorrection
+        Saturation   = 0.35,                              -- + = สีสันขึ้น (clay ต้องสด)
+        Contrast     = -0.05,                             -- - = นุ่มนวลขึ้น
+        ColorBright  = 0.02,
+        TintColor    = Color3.fromRGB(255, 248, 240),     -- โทนอุ่น
+
+        -- Bloom (เงาแผ่ว ๆ)
+        BloomIntensity = 0.5,
+        BloomSize      = 24,
+        BloomThreshold = 1.1,
+
+        -- DepthOfField (เบลอไกลนุ่ม ๆ)
+        DOF_Enabled      = true,
+        DOF_FarIntensity = 0.08,
+        DOF_FocusDistance= 35,
+        DOF_InFocusRadius= 12,
+        DOF_NearIntensity= 0,
+
+        -- Lighting (แสงนุ่ม)
+        Ambient                  = Color3.fromRGB(95, 90, 85),
+        OutdoorAmbient           = Color3.fromRGB(150, 140, 130),
+        LightBrightness          = 2.6,
+        ClockTime                = 14.5,
+        GeographicLatitude       = 0,
+        EnvironmentDiffuseScale  = 0.7,
+        EnvironmentSpecularScale = 0.35,
+
+        -- หมอก / Atmosphere
+        FogEnabled  = true,
+        FogColor    = Color3.fromRGB(230, 220, 210),
+        FogStart    = 150,
+        FogEnd      = 1200,
+
+        -- Sky
+        HideCelestialBodies = true,
+        HideStars           = true,
+
+        -- Atmosphere (ถ้ามี)
+        AtmosDensity = 0.28,
+        AtmosHaze    = 1.6,
+        AtmosGlare   = 0.2,
+        AtmosOffset  = 0.1,
+        AtmosDecay   = Color3.fromRGB(130, 120, 110),
+    },
+
+    -- 📊 HUD
+    HUD_POSITION        = UDim2.new(1, -20, 0, 20),
+    HUD_WIDTH           = 140,
+    HUD_HEIGHT          = 78,
+    HUD_UPDATE_INTERVAL = 0.5,
+    HUD_SHOW_PING       = true,
+    HUD_SHOW_GRAPH      = true,
+    HUD_GRAPH_BARS      = 20,
+    HUD_USE_BLUR        = false,
+    HUD_ANIMATE_ENTRANCE= true,
+
+    -- 🌈 Colors
+    COLORS = {
+        Excellent = Color3.fromRGB(0, 255, 140),
+        Good      = Color3.fromRGB(255, 210, 60),
+        Bad       = Color3.fromRGB(255, 70, 70),
+    },
+    THRESHOLDS = { Excellent = 50, Good = 30 },
+}
+
+-- ═══════════════════════════════════════════════════════════
+-- 🎨 PART 1: FPS BOOST + CLAY MATERIAL
+-- ═══════════════════════════════════════════════════════════
+
+if CONFIG.BOOST_LIGHTING then
+    Lighting.GlobalShadows  = false
+    Lighting.Outlines       = false
+    Lighting.ShadowSoftness = 0
+
+    if CONFIG.REMOVE_POSTFX then
+        for _, v in ipairs(Lighting:GetChildren()) do
+            if v:IsA("PostEffect") then v:Destroy() end
+        end
+    end
+end
+
+if CONFIG.HUD_USE_BLUR then
+    for _, v in ipairs(Lighting:GetChildren()) do
+        if v.Name == "FPS_HUD_Blur" then v:Destroy() end
+    end
+    local blur = Instance.new("BlurEffect")
+    blur.Name   = "FPS_HUD_Blur"
+    blur.Size   = 8
+    blur.Parent = Lighting
+end
+
+local function clayify(inst)
+    if inst:IsA("BasePart") then
+        inst.Material    = CONFIG.CLAY_MATERIAL
+        inst.Reflectance = 0
+        inst.CastShadow  = not CONFIG.DISABLE_SHADOWS
+        if inst:IsA("MeshPart") and inst.TextureID ~= "" and CONFIG.REMOVE_DECALS then
+            inst.TextureID = ""
+        end
+        -- ลบ SurfaceAppearance เพื่อให้ material เรียบ
+        if CONFIG.CLAY_LOOK_ENABLED then
+            for _, c in ipairs(inst:GetChildren()) do
+                if c:IsA("SurfaceAppearance") then c:Destroy() end
+            end
+        end
+        return
+    end
+
+    if CONFIG.REMOVE_DECALS and (inst:IsA("Decal") or inst:IsA("Texture")) then
+        inst:Destroy(); return
+    end
+
+    if CONFIG.REMOVE_PARTICLES and (
+        inst:IsA("ParticleEmitter") or inst:IsA("Trail") or
+        inst:IsA("Smoke") or inst:IsA("Fire") or
+        inst:IsA("Sparkles") or inst:IsA("Beam")) then
+        inst.Enabled = false; return
+    end
+
+    if CONFIG.REMOVE_LIGHTS and (
+        inst:IsA("PointLight") or inst:IsA("SpotLight") or
+        inst:IsA("SurfaceLight")) then
+        inst:Destroy(); return
+    end
+
+    if CONFIG.HIDE_BILLBOARDS and (inst:IsA("BillboardGui") or inst:IsA("SurfaceGui")) then
+        inst.Enabled = false
+    end
+end
+
+local function isSkipped(inst)
+    for _, name in ipairs(CONFIG.SKIP_FOLDERS) do
+        local p = inst
+        while p and p ~= Workspace do
+            if p.Name == name then return true end
+            p = p.Parent
+        end
+    end
+    return false
+end
+
+local function optimizeCharacter(char)
+    if not CONFIG.OPTIMIZE_CHARACTERS then return end
+    for _, v in ipairs(char:GetDescendants()) do
+        if v:IsA("BasePart") then
+            v.Material    = CONFIG.CLAY_MATERIAL
+            v.Reflectance = 0
+            v.CastShadow  = not CONFIG.DISABLE_SHADOWS
+            for _, c in ipairs(v:GetChildren()) do
+                if c:IsA("SurfaceAppearance") and CONFIG.CLAY_LOOK_ENABLED then
+                    c:Destroy()
+                end
+            end
+        elseif (v:IsA("Decal") or v:IsA("Texture")) and CONFIG.REMOVE_DECALS then
+            v:Destroy()
+        elseif v:IsA("Accessory") and CONFIG.REMOVE_ACCESSORIES then
+            v:Destroy()
+        end
+    end
+end
+
+local function watchPlayer(plr)
+    if plr.Character then optimizeCharacter(plr.Character) end
+    track(plr.CharacterAdded:Connect(function(c)
+        task.wait(0.2)
+        optimizeCharacter(c)
+    end))
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do watchPlayer(plr) end
+track(Players.PlayerAdded:Connect(watchPlayer))
+
+if CONFIG.OPTIMIZE_TERRAIN then
+    local terrain = Workspace:FindFirstChildOfClass("Terrain")
+    if terrain then
+        terrain.WaterWaveSize     = 0
+        terrain.WaterWaveSpeed    = 0
+        terrain.WaterReflectance  = 0
+        terrain.WaterTransparency = 0.95
+        pcall(function() terrain.Decoration = false end)
+    end
+end
+
+task.spawn(function()
+    task.wait(1)
+    for _, inst in ipairs(Workspace:GetDescendants()) do
+        if not isSkipped(inst) then clayify(inst) end
+    end
+end)
+
+track(Workspace.DescendantAdded:Connect(function(inst)
+    task.defer(function()
+        if not isSkipped(inst) then clayify(inst) end
+    end)
+end))
+
+-- ═══════════════════════════════════════════════════════════
+-- 🎭 PART 2: CLAY LOOK (ภาพดินน้ำมัน)
+-- ═══════════════════════════════════════════════════════════
+local function applyClayLook()
+    if not CONFIG.CLAY_LOOK_ENABLED then return end
+
+    local C = CONFIG.CLAY_LOOK
+
+    -- ---------- ลบของเก่า (กันซ้ำ) ----------
+    for _, v in ipairs(Lighting:GetChildren()) do
+        if string.sub(v.Name, 1, 13) == "FPS_HUD_Clay_" then
+            v:Destroy()
+        end
+    end
+
+    -- ---------- ColorCorrection (สีดินน้ำมัน) ----------
+    local cc = Instance.new("ColorCorrectionEffect")
+    cc.Name        = "FPS_HUD_Clay_CC"
+    cc.Saturation  = C.Saturation
+    cc.Contrast    = C.Contrast
+    cc.Brightness  = C.ColorBright
+    cc.TintColor   = C.TintColor
+    cc.Parent      = Lighting
+
+    -- ---------- Bloom (เงาแผ่ว) ----------
+    local bl = Instance.new("BloomEffect")
+    bl.Name       = "FPS_HUD_Clay_Bloom"
+    bl.Intensity  = C.BloomIntensity
+    bl.Size       = C.BloomSize
+    bl.Threshold  = C.BloomThreshold
+    bl.Parent     = Lighting
+
+    -- ---------- DepthOfField (เบลอไกลนุ่ม) ----------
+    if C.DOF_Enabled then
+        local dof = Instance.new("DepthOfFieldEffect")
+        dof.Name            = "FPS_HUD_Clay_DOF"
+        dof.FarIntensity    = C.DOF_FarIntensity
+        dof.FocusDistance   = C.DOF_FocusDistance
+        dof.InFocusRadius   = C.DOF_InFocusRadius
+        dof.NearIntensity   = C.DOF_NearIntensity
+        dof.Parent          = Lighting
+    end
+
+    -- ---------- Lighting Properties ----------
+    Lighting.Ambient                  = C.Ambient
+    Lighting.OutdoorAmbient           = C.OutdoorAmbient
+    Lighting.Brightness               = C.LightBrightness
+    Lighting.ClockTime                = C.ClockTime
+    Lighting.GeographicLatitude       = C.GeographicLatitude
+    Lighting.EnvironmentDiffuseScale  = C.EnvironmentDiffuseScale
+    Lighting.EnvironmentSpecularScale = C.EnvironmentSpecularScale
+    Lighting.GlobalShadows            = false
+    Lighting.ShadowSoftness           = 0
+
+    if C.FogEnabled then
+        Lighting.FogColor  = C.FogColor
+        Lighting.FogStart  = C.FogStart
+        Lighting.FogEnd    = C.FogEnd
+    end
+
+    -- ---------- Sky ----------
+    for _, sky in ipairs(Lighting:GetChildren()) do
+        if sky:IsA("Sky") then
+            pcall(function()
+                if C.HideCelestialBodies then
+                    sky.CelestialBodiesShown = false
+                end
+                if C.HideStars then
+                    sky.StarCount = 0
+                end
+            end)
+        end
+    end
+
+    -- ---------- Atmosphere ----------
+    for _, atm in ipairs(Lighting:GetChildren()) do
+        if atm:IsA("Atmosphere") then
+            pcall(function()
+                atm.Density = C.AtmosDensity
+                atm.Haze    = C.AtmosHaze
+                atm.Glare   = C.AtmosGlare
+                atm.Offset  = C.AtmosOffset
+                atm.Color   = C.FogColor
+                atm.Decay   = C.AtmosDecay
+            end)
+        end
+    end
+
+    print(("[%s] 🎭 Clay Look applied"):format(SCRIPT_NAME))
+end
+
+applyClayLook()
+
+-- ═══════════════════════════════════════════════════════════
+-- 📊 PART 3: FPS COUNTER HUD
+-- ═══════════════════════════════════════════════════════════
+
+local gui = Instance.new("ScreenGui")
+gui.Name           = "FPS_HUD"
+gui.ResetOnSpawn   = false
+gui.IgnoreGuiInset = true
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.DisplayOrder   = 999
+gui.Parent         = playerGui
+
+local main = Instance.new("Frame")
+main.Name                   = "Main"
+main.Size                   = UDim2.new(0, CONFIG.HUD_WIDTH, 0, CONFIG.HUD_HEIGHT)
+main.Position               = CONFIG.HUD_POSITION
+main.AnchorPoint            = Vector2.new(1, 0)
+main.BackgroundColor3       = Color3.fromRGB(20, 20, 30)
+main.BackgroundTransparency = 0.35
+main.BorderSizePixel        = 0
+main.Parent                 = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 14)
+corner.Parent       = main
+
+local stroke = Instance.new("UIStroke")
+stroke.Thickness    = 1.2
+stroke.Color        = Color3.fromRGB(255, 255, 255)
+stroke.Transparency = 0.75
+stroke.Parent       = main
+
+local grad = Instance.new("UIGradient")
+grad.Rotation = 45
+grad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 40, 55)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(15, 15, 22)),
+})
+grad.Transparency = NumberSequence.new({
+    NumberSequenceKeypoint.new(0, 0.2),
+    NumberSequenceKeypoint.new(1, 0.55),
+})
+grad.Parent = main
+
+local glow = Instance.new("UIStroke")
+glow.Thickness       = 3
+glow.Color           = CONFIG.COLORS.Excellent
+glow.Transparency    = 0.92
+glow.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+glow.Parent          = main
+
+local pad = Instance.new("UIPadding")
+pad.PaddingLeft   = UDim.new(0, 12)
+pad.PaddingRight  = UDim.new(0, 12)
+pad.PaddingTop    = UDim.new(0, 8)
+pad.PaddingBottom = UDim.new(0, 8)
+pad.Parent        = main
+
+local labelTitle = Instance.new("TextLabel")
+labelTitle.Size                   = UDim2.new(0, 40, 0, 14)
+labelTitle.BackgroundTransparency = 1
+labelTitle.Text                   = "FPS"
+labelTitle.Font                   = Enum.Font.GothamBold
+labelTitle.TextSize               = 12
+labelTitle.TextColor3             = Color3.fromRGB(180, 180, 200)
+labelTitle.TextXAlignment         = Enum.TextXAlignment.Left
+labelTitle.Parent                 = main
+
+local labelPingTitle = Instance.new("TextLabel")
+labelPingTitle.Size                   = UDim2.new(0, 40, 0, 14)
+labelPingTitle.Position               = UDim2.new(1, -40, 0, 0)
+labelPingTitle.BackgroundTransparency = 1
+labelPingTitle.Text                   = "PING"
+labelPingTitle.Font                   = Enum.Font.GothamBold
+labelPingTitle.TextSize               = 10
+labelPingTitle.TextColor3             = Color3.fromRGB(150, 150, 170)
+labelPingTitle.TextXAlignment         = Enum.TextXAlignment.Right
+labelPingTitle.Visible                = CONFIG.HUD_SHOW_PING
+labelPingTitle.Parent                 = main
+
+local labelFPS = Instance.new("TextLabel")
+labelFPS.Size                   = UDim2.new(0, 80, 0, 32)
+labelFPS.Position               = UDim2.new(0, 0, 0, 12)
+labelFPS.BackgroundTransparency = 1
+labelFPS.Text                   = "0"
+labelFPS.Font                   = Enum.Font.GothamBlack
+labelFPS.TextSize               = 30
+labelFPS.TextColor3             = CONFIG.COLORS.Excellent
+labelFPS.TextXAlignment         = Enum.TextXAlignment.Left
+labelFPS.Parent                 = main
+
+local fpsGlow = Instance.new("UIStroke")
+fpsGlow.Thickness    = 1.5
+fpsGlow.Color        = CONFIG.COLORS.Excellent
+fpsGlow.Transparency = 0.6
+fpsGlow.Parent       = labelFPS
+
+local labelPing = Instance.new("TextLabel")
+labelPing.Size                   = UDim2.new(0, 80, 0, 24)
+labelPing.Position               = UDim2.new(1, 0, 0, 18)
+labelPing.AnchorPoint            = Vector2.new(1, 0)
+labelPing.BackgroundTransparency = 1
+labelPing.Text                   = "--"
+labelPing.Font                   = Enum.Font.GothamBold
+labelPing.TextSize               = 18
+labelPing.TextColor3             = Color3.fromRGB(220, 220, 240)
+labelPing.TextXAlignment         = Enum.TextXAlignment.Right
+labelPing.Visible                = CONFIG.HUD_SHOW_PING
+labelPing.Parent                 = main
+
+local graphFrame = Instance.new("Frame")
+graphFrame.Size                   = UDim2.new(1, 0, 0, 12)
+graphFrame.Position               = UDim2.new(0, 0, 1, -12)
+graphFrame.BackgroundTransparency = 1
+graphFrame.Visible                = CONFIG.HUD_SHOW_GRAPH
+graphFrame.Parent                 = main
+
+local graphLayout = Instance.new("UIListLayout")
+graphLayout.FillDirection     = Enum.FillDirection.Horizontal
+graphLayout.Padding           = UDim.new(0, 2)
+graphLayout.SortOrder         = Enum.SortOrder.LayoutOrder
+graphLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+graphLayout.Parent            = graphFrame
+
+local bars = {}
+for i = 1, CONFIG.HUD_GRAPH_BARS do
+    local bar = Instance.new("Frame")
+    bar.Size             = UDim2.new(0, 3, 0, 2)
+    bar.BackgroundColor3 = CONFIG.COLORS.Excellent
+    bar.BorderSizePixel  = 0
+    bar.LayoutOrder      = i
+    bar.Parent           = graphFrame
+
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(1, 0)
+    bc.Parent       = bar
+
+    bars[i] = bar
+end
+
+local function updateBarWidths()
+    local totalPad = (CONFIG.HUD_GRAPH_BARS - 1) * 2
+    local w = math.floor((main.AbsoluteSize.X - 24 - totalPad) / CONFIG.HUD_GRAPH_BARS)
+    for _, b in ipairs(bars) do
+        b.Size = UDim2.new(0, math.max(w, 2), 0, b.Size.Y.Offset)
+    end
+end
+updateBarWidths()
+track(main:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateBarWidths))
+
+local frames   = 0
+local lastTime = tick()
+
+track(RunService.RenderStepped:Connect(function()
+    frames += 1
+end))
+
+local function getPing()
+    local ok, val = pcall(function()
+        return Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+    end)
+    return ok and math.floor(val) or nil
+end
+
+local function getColor(fps)
+    if fps >= CONFIG.THRESHOLDS.Excellent then
+        return CONFIG.COLORS.Excellent
+    elseif fps >= CONFIG.THRESHOLDS.Good then
+        return CONFIG.COLORS.Good
+    else
+        return CONFIG.COLORS.Bad
+    end
+end
+
+local fpsHistory = {}
+local lastColor  = CONFIG.COLORS.Excellent
+
+local function updateUI(fps, ping)
+    labelFPS.Text = tostring(math.floor(fps + 0.5))
+
+    local newColor = getColor(fps)
+    if newColor ~= lastColor then
+        lastColor = newColor
+        TweenService:Create(labelFPS, TweenInfo.new(0.4), { TextColor3 = newColor }):Play()
+        TweenService:Create(fpsGlow, TweenInfo.new(0.4), { Color = newColor }):Play()
+        TweenService:Create(glow, TweenInfo.new(0.4), { Color = newColor }):Play()
+    end
+
+    if CONFIG.HUD_SHOW_PING and ping then
+        labelPing.Text = ping .. "ms"
+        local pc
+        if ping < 60 then pc = CONFIG.COLORS.Excellent
+        elseif ping < 120 then pc = CONFIG.COLORS.Good
+        else pc = CONFIG.COLORS.Bad end
+        labelPing.TextColor3 = pc
+    end
+
+    if CONFIG.HUD_SHOW_GRAPH then
+        table.insert(fpsHistory, fps)
+        while #fpsHistory > CONFIG.HUD_GRAPH_BARS do
+            table.remove(fpsHistory, 1)
+        end
+        local maxFPS = 120
+        for i, bar in ipairs(bars) do
+            local val = fpsHistory[i] or 0
+            local h = math.clamp(math.floor((val / maxFPS) * 12), 2, 12)
+            TweenService:Create(bar, TweenInfo.new(0.25), {
+                Size = UDim2.new(0, bar.Size.X.Offset, 0, h),
+                BackgroundColor3 = getColor(val),
+            }):Play()
+        end
+    end
+end
+
+task.spawn(function()
+    while gui.Parent do
+        local now     = tick()
+        local elapsed = now - lastTime
+        local fps     = frames / elapsed
+
+        frames   = 0
+        lastTime = now
+
+        updateUI(fps, getPing())
+        task.wait(CONFIG.HUD_UPDATE_INTERVAL)
+    end
+end)
+
+if CONFIG.HUD_ANIMATE_ENTRANCE then
+    main.Position               = UDim2.new(1, 200, 0, 20)
+    main.BackgroundTransparency = 1
+    TweenService:Create(main, TweenInfo.new(0.6, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+        Position               = CONFIG.HUD_POSITION,
+        BackgroundTransparency = 0.35,
+    }):Play()
+end
+
+-- ═══════════════════════════════════════════════════════════
+-- 👀 HOT-RELOAD WATCHER
+-- ═══════════════════════════════════════════════════════════
+task.spawn(function()
+    while script.Parent do
+        task.wait(3)
+        local parent = script.Parent
+        if not parent then break end
+
+        for _, obj in ipairs(parent:GetChildren()) do
+            if obj ~= script and obj:IsA("LocalScript") and obj.Name == SCRIPT_NAME then
+                local v = tonumber(obj:GetAttribute("Version")) or 0
+                if v > SCRIPT_VERSION then
+                    print(("[%s] 🆕 Newer v%s detected! Reloading...")
+                        :format(SCRIPT_NAME, v))
+                    cleanup()
+                    State.Version = nil
+                    task.wait(0.5)
+                    script:Destroy()
+                    return
+                end
+            end
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════
+print(("[%s] ✅ Loaded v%s (Clay Look %s)")
+    :format(SCRIPT_NAME, SCRIPT_VERSION, CONFIG.CLAY_LOOK_ENABLED and "ON" or "OFF"))
+print(("[%s] 💡 Manual reload: _G.__FPS_CLAY_HUD.Reload()"):format(SCRIPT_NAME))
+-- ═══════════════════════════════════════════════════════════
